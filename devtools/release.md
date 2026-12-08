@@ -1,13 +1,15 @@
 # Release Process
 
-A release is one PR, opened by a workflow. Once it merges into `main`, the
-[Release workflow](../.github/workflows/release.yml) publishes it to GitHub and PyPI.
+A release is one PR, opened by a workflow. Once it merges into `main`, you run the
+[Release workflow](../.github/workflows/release.yml), which publishes it to GitHub and
+PyPI. It runs only when you start it, never on its own after a merge.
 
 | Step | Who |
 | --- | --- |
 | Add a line under `## Unreleased` in `CHANGELOG.md` in each PR | The PR's author (the CHANGELOG Check enforces it, except for Dependabot) |
 | Choose the version and start the release | You: run the Prepare release workflow |
 | Check the notes and add the Dependabot updates in the release PR | You, or whoever you ask, then you merge it |
+| Start the release | You: run the Release workflow on `main` |
 | Run the tests, tag `vX.Y.Z`, build the package | Release workflow |
 | Publish the GitHub release with its notes, and the package to PyPI | Release workflow |
 
@@ -35,7 +37,10 @@ These lines become the release notes.
 3. In that PR, check the notes, and add a line for each Dependabot update worth
    mentioning (Dependabot PRs skip the CHANGELOG Check).
 
-4. Merge it. The Release workflow then, on the merge commit:
+4. Merge it.
+
+5. In the Actions tab, open Release and click Run workflow on `main`. On `main`'s
+   newest commit, it:
     * runs the tests,
     * creates the tag `v0.11.0` and builds the package from it (the package takes its
       version from the tag),
@@ -54,6 +59,8 @@ You can also prepare a release by hand on a branch with
 * GitHub doesn't run the PR checks on a PR opened by a workflow, so the Prepare release
   workflow starts the test workflow on the release branch itself. Its results show on
   the PR. The Release workflow runs the tests again before tagging.
+* Run Release soon after merging the release PR. It releases `main`'s newest commit,
+  so anything merged in between goes into the release without being in its notes.
 * If something merges into `main` while the release PR is open, run Prepare release
   again with the same version. It rebuilds the release PR from the new `main`, so add
   any changes you made in the PR again.
@@ -62,11 +69,11 @@ You can also prepare a release by hand on a branch with
 ### Fixing a failed release
 
 Nothing is pushed until the tests pass, the package builds and the notes are written,
-so a failure there leaves nothing to clean up: fix it in a PR, and the release runs
-again when that PR merges. Each later step (pushing the tag, the GitHub release, the
-PyPI upload) runs only if it isn't done yet, so if one of them fails, run the workflow
-again from the Actions tab (Release, then Run workflow on `main`) to finish the rest.
-The package is then built from the tag, not from the newest `main`.
+so a failure there leaves nothing to clean up: fix it in a PR, merge it, and run
+Release again. Each later step (pushing the tag, the GitHub release, the PyPI upload)
+runs only if it isn't done yet, so if one of them fails, run Release again on `main` to
+finish the rest. The package is then built from the tag, not from the newest `main`.
+Run on a version that is already fully released, it changes nothing and says so.
 
 The workflow also stops with an error if `github_action_toolkit/version.py` names a
 version older than the newest release.

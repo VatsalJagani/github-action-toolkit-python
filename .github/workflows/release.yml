@@ -1,22 +1,21 @@
 name: Release
 
-# Publishes the version that github_action_toolkit/version.py names, once it reaches
-# main (normally by merging the PR that the Prepare release workflow opens):
+# Publishes the version that github_action_toolkit/version.py names. It runs only when
+# you start it: after merging the PR that the Prepare release workflow opens, open
+# Release in the Actions tab and click Run workflow on main. It:
 #   1. runs the tests,
-#   2. tags the commit vX.Y.Z,
+#   2. tags main's newest commit vX.Y.Z,
 #   3. builds the package from that tag,
 #   4. publishes the GitHub release vX.Y.Z with that version's notes from CHANGELOG.md,
 #   5. publishes the package to PyPI.
-# Each step runs only if it isn't done yet, so on any other push this finds the version
-# already released and stops, and running it again finishes a release that failed halfway.
-# All of it happens in this one run, because tags pushed with the workflow's token don't
-# start other workflows. See devtools/release.md.
+# Each step runs only if it isn't done yet, so running it again finishes a release that
+# failed halfway, and does nothing once the version is released. All of it happens in
+# this one run, because tags pushed with the workflow's token don't start other
+# workflows. See devtools/release.md.
 # PyPI trusts this file by its name (release.yml) for publishing, so keep the name.
 
 on:
-  push:
-    branches: [main]
-  workflow_dispatch:   # To finish a failed release: Actions, Release, Run workflow on main.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -32,6 +31,15 @@ jobs:
       contents: write  # push tags and create the release
       id-token: write  # PyPI trusted publishing
     steps:
+      - name: Check the branch
+        env:
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$GITHUB_REF_NAME" != "$BASE" ]; then
+            echo "::error::Run this workflow on ${BASE}, not ${GITHUB_REF_NAME}."
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,7 +90,12 @@ jobs:
             echo "need_release=${need_release}"
             echo "need_pypi=${need_pypi}"
           } >> "$GITHUB_OUTPUT"
-          echo "${tag}: tag needed: ${need_tag}, release needed: ${need_release}, PyPI upload needed: ${need_pypi}"
+          if [ "$need_tag" = "false" ] && [ "$need_release" = "false" ] && [ "$need_pypi" = "false" ]; then
+            echo "${tag} is already released. Run Prepare release first to release a new version." \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "${tag}: tag needed: ${need_tag}, release needed: ${need_release}, PyPI upload needed: ${need_pypi}"
+          fi
 
       - name: Install uv (official Astral action)
         if: ${{ steps.version.outputs.need_tag == 'true' || steps.version.outputs.need_release == 'true' || steps.version.outputs.need_pypi == 'true' }}
