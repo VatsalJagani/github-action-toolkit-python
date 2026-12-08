@@ -1,37 +1,75 @@
-## Releasing a new Version / Publishing new Package
+# Release Process
 
-1. Update the version in `github_action_toolkit/version.py`.
+A release is one PR, opened by a workflow. Once it merges into `main`, the
+[Release workflow](../.github/workflows/release.yml) publishes it to GitHub and PyPI.
 
-2. Update dependencies, run checks and tests and create build.
-    * `make`
-    * `make build`
-
-3. Run the release script:
-
-    ```bash
-    make create-release
-    ```
-
-    This will commit the changes to the CHANGELOG and `version.py` files and then create a new tag in git
-    which will trigger a workflow on GitHub Actions that handles the rest.
+| Step | Who |
+| --- | --- |
+| Add a line under `## Unreleased` in `CHANGELOG.md` in each PR | The PR's author (the CHANGELOG Check enforces it, except for Dependabot) |
+| Choose the version and start the release | You: run the Prepare release workflow |
+| Check the notes and add the Dependabot updates in the release PR | You, or whoever you ask, then you merge it |
+| Run the tests, tag `vX.Y.Z`, build the package | Release workflow |
+| Publish the GitHub release with its notes, and the package to PyPI | Release workflow |
 
 
-### What does `release.yml` GitHub Workflow Do Automatically:
+## In every PR
 
-* It generates Release Notes from Change Log.
-* It publishes a GitHub release on the Repo.
-* It publishes a release on Pypi.
+Add a line about the change under `## Unreleased` in `CHANGELOG.md`, under a
+`### Added`, `### Changed`, `### Fixed`, `### Removed` or `### Security` heading.
+These lines become the release notes.
+
+
+## Releasing a version
+
+1. Pick the version, following [Semantic Versioning](https://semver.org/). While the
+   version is `0.x`, a minor release (`0.11.0`) may change the API and a patch
+   (`0.10.1`) is for fixes. A pre-release like `1.0.0rc1` is published as a GitHub
+   pre-release and a PyPI pre-release.
+
+2. In the Actions tab, open Prepare release, click Run workflow on `main`, and enter the
+   version without the `v` (e.g. `0.11.0`). It opens the PR "Release v0.11.0", which sets
+   the version in `github_action_toolkit/version.py` and turns the lines under
+   `## Unreleased` into the `v0.11.0` section of `CHANGELOG.md`. Its description lists
+   the Dependabot PRs merged since the last release.
+
+3. In that PR, check the notes, and add a line for each Dependabot update worth
+   mentioning (Dependabot PRs skip the CHANGELOG Check).
+
+4. Merge it. The Release workflow then, on the merge commit:
+    * runs the tests,
+    * creates the tag `v0.11.0` and builds the package from it (the package takes its
+      version from the tag),
+    * publishes the GitHub release `v0.11.0`, marked Latest, with that version's notes
+      and the list of commits since the previous release,
+    * publishes the package to PyPI.
+
+You can also prepare a release by hand on a branch with
+`make prepare-release VERSION=0.11.0` and open the PR yourself.
+
+
+### Things to know
+
+* The Prepare release workflow needs the repository setting "Allow GitHub Actions to
+  create and approve pull requests" (Settings, Actions, General, Workflow permissions).
+* GitHub doesn't run the PR checks on a PR opened by a workflow, so the Prepare release
+  workflow starts the test workflow on the release branch itself. Its results show on
+  the PR. The Release workflow runs the tests again before tagging.
+* If something merges into `main` while the release PR is open, run Prepare release
+  again with the same version. It rebuilds the release PR from the new `main`, so add
+  any changes you made in the PR again.
 
 
 ### Fixing a failed release
 
-If for some reason the GitHub Actions release workflow failed with an error that needs to be fixed, you'll have to delete both the tag and corresponding release from GitHub. After you've pushed a fix, delete the tag from your local clone with
+Nothing is pushed until the tests pass, the package builds and the notes are written,
+so a failure there leaves nothing to clean up: fix it in a PR, and the release runs
+again when that PR merges. Each later step (pushing the tag, the GitHub release, the
+PyPI upload) runs only if it isn't done yet, so if one of them fails, run the workflow
+again from the Actions tab (Release, then Run workflow on `main`) to finish the rest.
+The package is then built from the tag, not from the newest `main`.
 
-```bash
-git tag -l | xargs git tag -d && git fetch -t
-```
-
-Then repeat the steps above.
+The workflow also stops with an error if `github_action_toolkit/version.py` names a
+version older than the newest release.
 
 
 ### Pypi Authentication (**Authorize** your repository to publish to PyPI)

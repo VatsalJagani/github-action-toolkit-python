@@ -1,5 +1,8 @@
 name: CHANGELOG Check
 
+# Each PR that changes the package adds a line under "## Unreleased" in CHANGELOG.md.
+# Those lines become the next release's notes. See devtools/release.md.
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -18,7 +21,9 @@ jobs:
   changelog:
     name: CHANGELOG
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
+    # Dependabot can't write a CHANGELOG entry. Its updates are added to the notes in
+    # the release PR instead, which lists them.
+    if: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
