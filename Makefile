@@ -46,6 +46,8 @@ docs-check:
 	$(MAKE) -C docs html
 
 
-.PHONY : create-release
-create-release:
-	./devtools/release.sh
+# Prepares a release on the current branch, e.g. `make prepare-release VERSION=0.11.0`.
+# Normally the Prepare release workflow does this. See devtools/release.md.
+.PHONY : prepare-release
+prepare-release:
+	python3 devtools/prepare_release.py $(VERSION)
