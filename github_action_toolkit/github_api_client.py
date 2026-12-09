@@ -13,6 +13,8 @@ from github.GithubObject import GithubObject
 from github.NamedUser import NamedUser
 from github.Organization import Organization
 from github.PaginatedList import PaginatedList
+from github.RateLimit import RateLimit
+from github.RateLimitOverview import RateLimitOverview
 from github.Repository import Repository
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
@@ -264,24 +266,39 @@ class GitHubAPIClient:
 
         :returns: Dictionary with rate limit information
         """
-        rate_limit = self._github.get_rate_limit()
+        rate_limit = self._fetch_rate_limits()
         return {
             "core": {
-                "limit": rate_limit.core.limit,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-                "remaining": rate_limit.core.remaining,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-                "reset": rate_limit.core.reset.timestamp(),  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
+                "limit": rate_limit.core.limit,
+                "remaining": rate_limit.core.remaining,
+                "reset": rate_limit.core.reset.timestamp(),
             },
             "search": {
-                "limit": rate_limit.search.limit,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-                "remaining": rate_limit.search.remaining,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-                "reset": rate_limit.search.reset.timestamp(),  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
+                "limit": rate_limit.search.limit,
+                "remaining": rate_limit.search.remaining,
+                "reset": rate_limit.search.reset.timestamp(),
             },
             "graphql": {
-                "limit": rate_limit.graphql.limit,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-                "remaining": rate_limit.graphql.remaining,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-                "reset": rate_limit.graphql.reset.timestamp(),  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
+                "limit": rate_limit.graphql.limit,
+                "remaining": rate_limit.graphql.remaining,
+                "reset": rate_limit.graphql.reset.timestamp(),
             },
         }
+
+    def _fetch_rate_limits(self) -> RateLimit:
+        """
+        Fetch the current rate limits from GitHub (``GET /rate_limit``).
+
+        PyGithub returns an overview whose per-resource limits (core, search, graphql) are
+        under ``resources``. PyGithub 2.11 deprecated ``Github.get_rate_limit()`` in favour
+        of ``current_rate_limits.update()``, so use that when it's there.
+        """
+        current = getattr(self._github, "current_rate_limits", None)
+        if current is not None:
+            overview: RateLimitOverview = current.update()
+        else:
+            overview = self._github.get_rate_limit()  # pyright: ignore[reportDeprecated]
+        return overview.resources
 
     def _with_rate_limit_handling(self, func: Callable[[], T]) -> T:
         """
@@ -295,8 +312,7 @@ class GitHubAPIClient:
         except GithubException as e:
             if e.status == 403 and "rate limit" in str(e).lower():
                 if self.rate_limit_wait:
-                    rate_limit = self._github.get_rate_limit()
-                    reset_time = int(rate_limit.core.reset.timestamp())  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType, reportUnknownArgumentType]
+                    reset_time = int(self._fetch_rate_limits().core.reset.timestamp())
                     self._wait_for_rate_limit(reset_time)
                     # Retry after waiting
                     return func()

@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 from github import GithubException
+from github.RateLimitOverview import RateLimitOverview
 
 from github_action_toolkit.exceptions import APIError, RateLimitError
 from github_action_toolkit.github_api_client import GitHubAPIClient
@@ -336,38 +337,50 @@ def test_graphql_error():
     assert "Field 'invalid' doesn't exist" in str(exc_info.value)
 
 
+def _rate_limit_overview(reset: float = 1234567890) -> RateLimitOverview:
+    """A RateLimitOverview shaped like GitHub's GET /rate_limit response."""
+    rate = {"limit": 5000, "remaining": 4999, "reset": int(reset), "used": 1}
+    return RateLimitOverview(
+        Mock(),
+        {},
+        {
+            "resources": {
+                "core": rate,
+                "search": {**rate, "limit": 30, "remaining": 29},
+                "graphql": rate,
+            },
+            "rate": rate,
+        },
+    )
+
+
 def test_get_rate_limit(mock_pygithub):
     """Test getting rate limit information."""
-    mock_rate_limit = Mock()
-    mock_core = Mock()
-    mock_core.limit = 5000
-    mock_core.remaining = 4999
-    mock_core.reset.timestamp.return_value = 1234567890.0
-    mock_rate_limit.core = mock_core
-
-    mock_search = Mock()
-    mock_search.limit = 30
-    mock_search.remaining = 29
-    mock_search.reset.timestamp.return_value = 1234567890.0
-    mock_rate_limit.search = mock_search
-
-    mock_graphql = Mock()
-    mock_graphql.limit = 5000
-    mock_graphql.remaining = 4999
-    mock_graphql.reset.timestamp.return_value = 1234567890.0
-    mock_rate_limit.graphql = mock_graphql
-
     mock_github_instance = Mock()
-    mock_github_instance.get_rate_limit.return_value = mock_rate_limit
+    mock_github_instance.current_rate_limits.update.return_value = _rate_limit_overview()
+    mock_pygithub.return_value = mock_github_instance
+
+    client = GitHubAPIClient(token="test_token")
+    rate_limit_info = client.get_rate_limit()
+
+    assert rate_limit_info["core"] == {"limit": 5000, "remaining": 4999, "reset": 1234567890.0}
+    assert rate_limit_info["search"]["limit"] == 30
+    assert rate_limit_info["search"]["remaining"] == 29
+    assert rate_limit_info["graphql"]["limit"] == 5000
+    mock_github_instance.get_rate_limit.assert_not_called()
+
+
+def test_get_rate_limit_before_pygithub_2_11(mock_pygithub):
+    """PyGithub before 2.11 has no current_rate_limits, so get_rate_limit() is used."""
+    mock_github_instance = Mock(spec=["get_rate_limit"])
+    mock_github_instance.get_rate_limit.return_value = _rate_limit_overview()
     mock_pygithub.return_value = mock_github_instance
 
     client = GitHubAPIClient(token="test_token")
     rate_limit_info = client.get_rate_limit()
 
     assert rate_limit_info["core"]["limit"] == 5000
-    assert rate_limit_info["core"]["remaining"] == 4999
     assert rate_limit_info["search"]["limit"] == 30
-    assert rate_limit_info["graphql"]["limit"] == 5000
 
 
 def test_with_rate_limit_handling_github_exception(mock_pygithub):
@@ -381,11 +394,8 @@ def test_with_rate_limit_handling_github_exception(mock_pygithub):
         headers={},
     )
 
-    mock_rate_limit = Mock()
-    mock_core = Mock()
-    mock_core.reset.timestamp.return_value = time.time() + 1
-    mock_rate_limit.core = mock_core
-    mock_github_instance.get_rate_limit.return_value = mock_rate_limit
+    reset = time.time() + 1
+    mock_github_instance.current_rate_limits.update.return_value = _rate_limit_overview(reset)
 
     # First call raises exception, second succeeds
     mock_repo = Mock()
@@ -395,10 +405,11 @@ def test_with_rate_limit_handling_github_exception(mock_pygithub):
 
     client = GitHubAPIClient(token="test_token", rate_limit_wait=True)
 
-    with patch.object(time, "sleep"):
+    with patch.object(client, "_wait_for_rate_limit") as wait:
         repo = client.get_repository("owner/repo")
 
     assert repo == mock_repo
+    wait.assert_called_once_with(int(reset))
 
 
 def test_with_rate_limit_handling_no_wait(mock_pygithub):
