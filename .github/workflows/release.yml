@@ -1,58 +1,167 @@
-name: Publish Package & Docs
+name: Release
+
+# Publishes the version that github_action_toolkit/version.py names. It runs only when
+# you start it: after merging the PR that the Prepare release workflow opens, open
+# Release in the Actions tab and click Run workflow on main. It:
+#   1. runs the tests,
+#   2. tags main's newest commit vX.Y.Z,
+#   3. builds the package from that tag,
+#   4. publishes the GitHub release vX.Y.Z with that version's notes from CHANGELOG.md,
+#   5. publishes the package to PyPI.
+# Each step runs only if it isn't done yet, so running it again finishes a release that
+# failed halfway, and does nothing once the version is released. All of it happens in
+# this one run, because tags pushed with the workflow's token don't start other
+# workflows. See devtools/release.md.
+# PyPI trusts this file by its name (release.yml) for publishing, so keep the name.
 
 on:
-  push:
-    tags:
-      - "v*.*.*"
-  workflow_dispatch:   # Enable manual trigger.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  build-and-publish:
+  release:
     runs-on: ubuntu-latest
     permissions:
-      id-token: write # Mandatory for OIDC.
-      contents: write
+      contents: write  # push tags and create the release
+      id-token: write  # PyPI trusted publishing
     steps:
+      - name: Check the branch
+        env:
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$GITHUB_REF_NAME" != "$BASE" ]; then
+            echo "::error::Run this workflow on ${BASE}, not ${GITHUB_REF_NAME}."
+            exit 1
+          fi
+
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 0  # the tags, and the commits since the previous release for the notes
+          persist-credentials: false
+
+      - name: Work out what is left to release
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c 'import runpy; print(runpy.run_path("github_action_toolkit/version.py")["VERSION"])')
+          tag="v${version}"
+          if [[ "$version" =~ (a|b|rc)[0-9]+$ ]]; then prerelease=true; else prerelease=false; fi
+
+          if git ls-remote --exit-code --tags origin "refs/tags/${tag}" > /dev/null; then
+            need_tag=false
+            commit=$(git rev-parse "${tag}^{commit}")
+          else
+            need_tag=true
+            commit="$GITHUB_SHA"
+          fi
+          if gh release view "$tag" > /dev/null 2>&1; then need_release=false; else need_release=true; fi
+
+          # A version older than the newest release would be published as Latest,
+          # so stop instead (e.g. after a merge that put back an old version).
+          newest=$( (git tag --list 'v*'; echo "$tag") | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          if [ "$prerelease" = "false" ] && [ "$newest" != "$tag" ] \
+              && { [ "$need_tag" = "true" ] || [ "$need_release" = "true" ]; }; then
+            echo "::error::github_action_toolkit/version.py names ${tag}, which is older than the newest release ${newest}."
+            exit 1
+          fi
+
+          # The package may be missing from PyPI even when the release exists, e.g. when
+          # the upload failed. Pre-release and normal versions both go to PyPI.
+          if curl --silent --fail --output /dev/null "https://pypi.org/pypi/github-action-toolkit/${version}/json"; then
+            need_pypi=false
+          else
+            need_pypi=true
+          fi
+
+          {
+            echo "version=${version}"
+            echo "tag=${tag}"
+            echo "commit=${commit}"
+            echo "prerelease=${prerelease}"
+            echo "need_tag=${need_tag}"
+            echo "need_release=${need_release}"
+            echo "need_pypi=${need_pypi}"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$need_tag" = "false" ] && [ "$need_release" = "false" ] && [ "$need_pypi" = "false" ]; then
+            echo "${tag} is already released. Run Prepare release first to release a new version." \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "${tag}: tag needed: ${need_tag}, release needed: ${need_release}, PyPI upload needed: ${need_pypi}"
+          fi
 
       - name: Install uv (official Astral action)
-        uses: astral-sh/setup-uv@v7
+        if: ${{ steps.version.outputs.need_tag == 'true' || steps.version.outputs.need_release == 'true' || steps.version.outputs.need_pypi == 'true' }}
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
-          enable-cache: true
+          enable-cache: false  # never restore a shared cache into a release build
           python-version: "3.12"
 
-      - name: Set up Python (using uv)
-        run: uv python install
-
-      - name: Install all dependencies
-        run: uv sync --all-extras
-
-      - name: Run tests
-        run: uv run pytest
-
-      - name: Build package
-        run: uv build
-
-      - name: Check package metadata
+      - name: Run the tests
+        if: ${{ steps.version.outputs.need_tag == 'true' || steps.version.outputs.need_release == 'true' || steps.version.outputs.need_pypi == 'true' }}
         run: |
+          uv python install
+          uv sync --all-extras
+          uv run pytest
+
+      # Tag locally first: the package takes its version from the tag
+      # (uv-dynamic-versioning), and the notes list the commits up to it. Writing the
+      # notes fails when CHANGELOG.md has no section for the version, before anything
+      # is pushed.
+      - name: Tag, build and write the release notes
+        if: ${{ steps.version.outputs.need_tag == 'true' || steps.version.outputs.need_release == 'true' || steps.version.outputs.need_pypi == 'true' }}
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          NEED_TAG: ${{ steps.version.outputs.need_tag }}
+          COMMIT: ${{ steps.version.outputs.commit }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ "$NEED_TAG" = "true" ]; then
+            git tag --annotate "$TAG" --message "$TAG" "$COMMIT"
+          fi
+          git checkout --quiet --detach "$TAG"
+          uv build
           uv run twine check dist/*
+          for file in dist/*; do
+            case "$file" in
+              *"-${VERSION}.tar.gz"|*"-${VERSION}-"*.whl) ;;
+              *) echo "::error::Built $file, which isn't version ${VERSION}."; exit 1 ;;
+            esac
+          done
+          TAG="$TAG" uv run python devtools/release_notes.py > "$RUNNER_TEMP/RELEASE_NOTES.md"
+          cat "$RUNNER_TEMP/RELEASE_NOTES.md" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Getting release tag/version
+      - name: Push the tag
+        if: ${{ steps.version.outputs.need_tag == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${TAG}"
+
+      - name: Publish the GitHub release
+        if: ${{ steps.version.outputs.need_tag == 'true' || steps.version.outputs.need_release == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
-          echo "RELEASE_VERSION=${GITHUB_REF#refs/tags/v}" >> $GITHUB_ENV
-          echo "TAG=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
-
-      - name: Generate release notes
-        run: python devtools/release_notes.py > ${{ github.workspace }}-RELEASE_NOTES.md
-
-      - name: Publish GitHub release
-        uses: softprops/action-gh-release@v3
-        with:
-          body_path: ${{ github.workspace }}-RELEASE_NOTES.md
-          prerelease: ${{ contains(env.TAG, 'rc') }}
+          if [ "$PRERELEASE" = "true" ]; then latest=(--prerelease --latest=false); else latest=(--latest); fi
+          gh release create "$TAG" --verify-tag --title "$TAG" \
+            --notes-file "$RUNNER_TEMP/RELEASE_NOTES.md" "${latest[@]}"
 
       - name: Publish to PyPI
-        run: uv publish --trusted-publishing always
+        if: ${{ steps.version.outputs.need_pypi == 'true' }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          uv publish --trusted-publishing always
+          echo "Published github-action-toolkit ${VERSION} to PyPI." >> "$GITHUB_STEP_SUMMARY"
