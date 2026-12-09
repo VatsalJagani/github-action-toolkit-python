@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Security
+
+- Hardened CI workflows: pinned every third-party action to a full commit SHA (with a version comment that Dependabot keeps updated), stopped `actions/checkout` from leaving the job token in `.git/config` (`persist-credentials: false`), gave the CHANGELOG check a read-only token, and turned off the shared `setup-uv` cache in the release workflow so a poisoned cache entry can never reach a PyPI publish.
+
 ## [v0.10.0](https://github.com/VatsalJagani/github-action-toolkit-python/releases/tag/v0.10.0) - 2026-09-11
 
 ### Changed

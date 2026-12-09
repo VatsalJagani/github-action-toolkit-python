@@ -21,12 +21,13 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install uv (official Astral action)
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
@@ -44,7 +45,7 @@ jobs:
         run: uv run pytest --junitxml=junit/test-results.xml --cov=github_action_toolkit --cov-config=tests/.coveragerc --cov-report=xml
 
       - name: Adding GitHub action step summary
-        uses: VatsalJagani/pytest-cov-action@v1.4
+        uses: VatsalJagani/pytest-cov-action@4d95462f541c6d96707568051af92bfd1ec17542 # v1.4
         with:
           pytest_results_file: "junit/test-results.xml"
           pytest_cov_file: "coverage.xml"
