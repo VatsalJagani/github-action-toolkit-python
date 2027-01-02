@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [v0.11.1](https://github.com/VatsalJagani/github-action-toolkit-python/releases/tag/v0.11.1) - 2027-01-02
+
+### Changed
+
+- Updated development dependencies (`hypothesis`, `syrupy`, `ruff`, `basedpyright`, `mypy`, `myst-parser`, `pip`). The library's code and runtime dependencies are unchanged from v0.11.0.
+- Updated `astral-sh/setup-uv` from 7.6.0 to 10.4.2 in the test and release workflows.
+
 ## [v0.11.0](https://github.com/VatsalJagani/github-action-toolkit-python/releases/tag/v0.11.0) - 2026-12-09
 
 ### Security

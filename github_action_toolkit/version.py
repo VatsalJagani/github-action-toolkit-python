@@ -9,7 +9,7 @@ suffix (e.g. "rc1").
 # main has a VERSION that is not released yet, the Release workflow releases it.
 _MAJOR = "0"
 _MINOR = "11"
-_PATCH = "0"
+_PATCH = "1"
 # Pre-release suffix, e.g. "rc1"; empty for a normal release. See
 # https://semver.org/#is-v123-a-semantic-version for the semantics.
 _SUFFIX = ""
